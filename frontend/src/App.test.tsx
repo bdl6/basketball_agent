@@ -376,3 +376,24 @@ test("each candidate plays its own independent clip instead of seeking the sourc
   expect(first.getAttribute("src")).not.toContain("/source");
   expect(screen.queryByLabelText("候选原片预览")).not.toBeInTheDocument();
 });
+
+
+test('confirmed ROI disappears and task progress does not create chat messages', async()=>{
+ localStorage.setItem('basketball-session',JSON.stringify({id:'one',token:'secret'}));
+ mock.job.mockResolvedValue({...completed,status:'analyzing',result:null,roi:{width:1000,height:600,confirmed:true}});
+ mock.messages.mockResolvedValue({messages:[{id:'p1',role:'status',text:'粗筛 · 20%'},{id:'p2',role:'status',text:'精筛 · 60%'}]});
+ const {container}=render(<App/>);
+ const bar=await screen.findByRole('progressbar',{name:'视频处理进度'});
+ expect(bar).toHaveAttribute('value','60');
+ expect(screen.queryByLabelText('确认识别区域')).not.toBeInTheDocument();
+ expect(container.querySelectorAll('.message.status')).toHaveLength(0);
+ expect(screen.queryByText('粗筛 · 20%')).not.toBeInTheDocument();
+});
+
+test('candidates share a horizontal gallery and have event frame posters', async()=>{
+ localStorage.setItem('basketball-session',JSON.stringify({id:'one',token:'secret'}));
+ render(<App/>);
+ const gallery=await screen.findByRole('region',{name:'横向浏览候选视频'});
+ expect(gallery.querySelectorAll('video')).toHaveLength(2);
+ expect(gallery.querySelector('video')).toHaveAttribute('poster',expect.stringContaining('/poster?'));
+});

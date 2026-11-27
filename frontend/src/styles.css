@@ -612,3 +612,13 @@ p {
 .roi-coordinates fieldset { display:flex; gap:8px; flex:1; min-width:220px; border:1px solid #607080; border-radius:8px; }
 .roi-coordinates label { display:flex; flex-direction:column; min-width:0; flex:1; }
 .roi-coordinates input { width:100%; min-width:0; padding:6px; }
+
+.task-progress { display:flex; align-items:center; gap:12px; margin-top:12px; }
+.task-progress progress { flex:1; width:100%; accent-color:#b84316; }
+.task-progress span { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.candidate-gallery-message { min-width:0; max-width:100%; }
+.candidate-gallery { display:flex; gap:14px; overflow-x:auto; max-width:100%; padding:8px 2px 16px; scroll-snap-type:x proximity; overscroll-behavior-x:contain; }
+.candidate-gallery .candidate-message { flex:0 0 min(300px,85%); min-width:0; margin:0; border:1px solid #dce4e9; border-radius:12px; scroll-snap-align:start; padding:12px; }
+.candidate-gallery .candidate-message video { height:180px; object-fit:contain; background:#e3e9ee; border-radius:8px; }
+.candidate-gallery .candidate-message p { font-size:13px; }
+.layout > *, .chat, .conversation { min-width:0; }

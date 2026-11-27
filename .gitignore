@@ -234,3 +234,5 @@ config.local.json
 node_modules/
 frontend/dist/
 data/
+tests/
+video/

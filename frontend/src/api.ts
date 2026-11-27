@@ -191,7 +191,7 @@ export function mediaUrl(path: string, session: Session) {
     !(["/result", "/source"].some(suffix => url.pathname === "/api/jobs/" + encodeURIComponent(session.id) + suffix)
       || (url.pathname.startsWith("/api/jobs/"+encodeURIComponent(session.id)+"/candidates/")
         && url.pathname.slice(("/api/jobs/"+encodeURIComponent(session.id)+"/candidates/").length).length>0
-        && !url.pathname.slice(("/api/jobs/"+encodeURIComponent(session.id)+"/candidates/").length).includes("/")))
+        && !url.pathname.slice(("/api/jobs/"+encodeURIComponent(session.id)+"/candidates/").length).replace(/\/poster$/, "").includes("/")))
   )
     return "";
   url.searchParams.set("token", session.token);

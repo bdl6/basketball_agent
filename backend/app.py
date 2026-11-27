@@ -197,6 +197,36 @@ def create_app(settings=None, *, probe=probe_duration, executor=None):
         code,body=store.submit(jid,payload.request_id,'准备独立候选短视频',False,prepare_only=True)
         return JSONResponse(body,status_code=code)
 
+    @app.get("/api/jobs/{jid}/candidates/{event_id}/poster")
+    def candidate_poster(jid: str, event_id: str, token: str | None = None, x_task_token: str | None = Header(default=None)):
+        row = authorized(jid, x_task_token or token)
+        state = json.loads(row['state'])
+        event = next((item for item in state.get('events') or [] if item['id']==event_id), None)
+        if event is None:
+            raise HTTPException(404, '候选不存在')
+        import hashlib
+        directory = store.tasks / jid / 'posters'
+        directory.mkdir(exist_ok=True)
+        key = hashlib.sha256(f"{event_id}:{event['time']}".encode()).hexdigest()[:24]
+        poster = directory / (key+'.jpg')
+        if not poster.is_file():
+            source = next((store.tasks/jid).glob('source.*'),None)
+            if source is None:
+                raise HTTPException(404,'原视频不存在')
+            temporary = directory / (key+'-'+secrets.token_hex(6)+'.jpg')
+            try:
+                subprocess.run(['ffmpeg','-v','error','-n','-ss',str(event['time']),'-i',str(source),
+                    '-frames:v','1','-vf','scale=640:-2','-q:v','3',str(temporary)],
+                    check=True,capture_output=True,timeout=30)
+                if not temporary.is_file() or temporary.stat().st_size==0:
+                    raise RuntimeError('empty poster')
+                temporary.replace(poster)
+            except (OSError,RuntimeError,subprocess.SubprocessError):
+                raise HTTPException(503,'候选封面暂时不可用') from None
+            finally:
+                temporary.unlink(missing_ok=True)
+        return FileResponse(poster,media_type='image/jpeg',headers={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'})
+
     @app.get("/api/jobs/{jid}/candidates/{event_id}")
     def candidate(jid: str,event_id: str,token: str | None=None,x_task_token: str | None=Header(default=None)):
         row=authorized(jid,x_task_token or token)

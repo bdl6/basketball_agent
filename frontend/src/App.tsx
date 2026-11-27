@@ -467,7 +467,7 @@ export default function App() {
                 </p>
               </div>
             )}
-            {[...messages, ...local].map((m) => (
+            {[...messages, ...local].filter(m => m.role !== "status").map((m) => (
               <article key={m.id} className={"message " + m.role}>
                 <span className="speaker">
                   {m.role === "user" ? "你" : "好球助手"}
@@ -487,10 +487,16 @@ export default function App() {
             )}
             {job && (
               <div className={"notice " + job.status} role="status">
-                <strong>{["analyzing", "rendering"].includes(job.status)
+                <strong>{["preparing_roi", "analyzing", "rendering"].includes(job.status)
                   ? [...messages].reverse().find(m => m.role === "status")?.text || jobLabel(job)
                   : jobLabel(job)}</strong>
-                {active(job) && <p>完成后会自动更新。处理期间可以查看进度。</p>}
+                {active(job) && (() => {
+                  const latest = [...messages].reverse().find(m=>m.role==='status')?.text || '';
+                  const percent = latest.match(/(\d+(?:\.\d+)?)%/);
+                  const count = latest.match(/短视频\s*(\d+)\/(\d+)/);
+                  const value = percent ? Math.min(100,Number(percent[1])) : count && Number(count[2])>0 ? Math.min(100,100*Math.max(0,Number(count[1])-1)/Number(count[2])) : undefined;
+                  return <div className="task-progress"><progress aria-label="视频处理进度" max="100" value={value}/><span>{value===undefined?'处理中…':`${Math.round(value)}%`}</span></div>;
+                })()}
                 {job.error && <p>{job.error}</p>}
                 {job.status === "interrupted" && (
                   <p>服务曾中断，请重新上传视频。</p>
@@ -505,7 +511,7 @@ export default function App() {
                 </button>
               </div>
             )}
-            {session && job?.roi && job.roi.width>0 && <RoiEditor
+            {session && job?.roi && !job.roi.confirmed && job.roi.width>0 && <RoiEditor
               key={session.id+JSON.stringify(job.roi)} value={job.roi}
               src={mediaUrl(`/api/jobs/${session.id}/source`,session)} disabled={busy}
               onConfirm={(roi,net)=>void confirmRoi(roi,net)}/>}
@@ -528,21 +534,24 @@ export default function App() {
               </div>
             )}
             {job && session && job.events.some(e => e.label !== "missed") && (
-              <article className="result">
+              <article className="result candidate-gallery-message">
                 <h3>选择要保留的进球</h3>
                 <p>确认进球是模型的高置信判断；疑似及不确定事件需要你核对。勾选只影响剪辑，不改变识别结论。</p>
                 {job.events.some(e=>e.label!=="missed" && !job.candidate_clips?.[e.id]) && <p role="status">正在逐条生成独立候选视频，生成后会自动出现在这里。</p>}
+                <div className="candidate-gallery" role="region" aria-label="横向浏览候选视频" tabIndex={0}>
                 {job.events.filter(e => e.label !== "missed" && job.candidate_clips?.[e.id]).sort((a,b)=>a.time-b.time).map((e,i) => {
                   const clip=job.candidate_clips?.[e.id];
                   return <article className="candidate-message" key={e.id} aria-label={`候选消息 ${i+1}`}>
                     <p>好球助手 · 候选 {i+1} · 原片 {time(e.time)} · {e.label==="made"?"模型确认":e.label==="probable"?"疑似进球":"不确定"}</p>
-                    {clip?.status==="ready" && clip.url ? <video aria-label={`候选 ${i+1} 独立视频`} controls preload="none"
+                    {clip?.status==="ready" && clip.url ? <video aria-label={`候选 ${i+1} 独立视频`} controls preload="none" playsInline
+                      poster={mediaUrl(clip.url+'/poster',session)}
                       src={mediaUrl(clip.url,session)} onError={()=>setError(`候选 ${i+1} 视频播放失败，请刷新重试。`)} />
                       : <p role="status">{clip?.error || "正在准备这条候选的独立短视频…"}</p>}
                     <label><input type="checkbox" aria-label={`候选 ${i+1} ${time(e.time)}`} checked={picks.includes(e.id)} disabled={busy}
                       onChange={v=>setPicks(old=>v.target.checked?[...old,e.id]:old.filter(id=>id!==e.id))}/>保留这条候选</label>
                   </article>;
                 })}
+                </div>
                 <button type="button" disabled={busy} onClick={()=>void api.prepareCandidates(session).catch(e=>setError(reason(e)))}>重新准备候选短视频</button>
                 <button type="button" className="send" disabled={busy || !picks.length} onClick={() => void submitSelection()}>
                   按选择生成集锦（{picks.length}）</button>
