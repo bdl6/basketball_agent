@@ -103,3 +103,50 @@ def test_runner_waits_for_persisted_stage_ack(tmp_path, monkeypatch):
         thread.join(5)
     assert rendered == [True]
     assert json.loads(output.read_text(encoding='utf8')) == {'ok':True}
+
+
+def test_unconfigured_model_rejects_edit_and_keeps_previous_movie(tmp_path, monkeypatch):
+    from agent.graph import execute_job
+    store = Store(Settings(data_dir=tmp_path))
+    store.create('one', 'token')
+    directory = store.tasks / 'one'
+    directory.mkdir()
+    (directory / 'source.mp4').write_bytes(b'video')
+    old = json.loads(store.authorize('one', 'token')['state'])
+    old.update(events=[{'id': 'e1', 'time': 1, 'label': 'made', 'evidence': {}}],
+               displayed_event_ids=['e1'],
+               result={'revision': 'old', 'url': '/kept', 'download_url': '/kept&download=1'})
+    with store.connect() as db:
+        db.execute("UPDATE jobs SET status='completed',state=? WHERE id=?", (json.dumps(old), 'one'))
+        db.execute("UPDATE queue SET status='completed' WHERE job_id=?", ('one',))
+    store.submit('one', 'edit-1', '进球前1秒慢放', False)
+    for name in ('LLM_BASE_URL', 'LLM_API_KEY', 'LLM_MODEL'):
+        monkeypatch.setenv(name, '')
+    Worker(store, executor=lambda **args: execute_job(**args)).run_once()
+    row = store.authorize('one', 'token')
+    current = json.loads(row['state'])
+    assert row['status'] == 'failed'
+    assert current['error'] == ('模型服务未配置，无法理解剪辑指令，请联系服务管理员设置 '
+                                'LLM_BASE_URL、LLM_API_KEY、LLM_MODEL；已有集锦仍然可用')
+    assert current['result'] == old['result'] and current['plan'] == old['plan']
+
+
+def test_selection_waits_for_edit_instruction_without_rendering(tmp_path):
+    store = Store(Settings(data_dir=tmp_path))
+    store.create('one', 'token')
+    directory = store.tasks / 'one'
+    directory.mkdir()
+    (directory/'source.mp4').write_bytes(b'video')
+    state = json.loads(store.authorize('one', 'token')['state'])
+    state['events'] = [{'id':'e1','time':1,'label':'uncertain','evidence':{}}]
+    with store.connect() as db:
+        db.execute("DELETE FROM queue")
+        db.execute("UPDATE jobs SET status='completed', state=?", (json.dumps(state),))
+    assert store.submit('one','choose','确认选择',False,selection=['e1'])[0] == 200
+    assert not Worker(store,executor=lambda **args: pytest.fail('selection must not execute graph')).run_once()
+    selected = json.loads(store.authorize('one','token')['state'])
+    assert selected['selection_confirmed'] is True
+    assert selected['result'] is None
+    assert selected['events'][0]['evidence']['user_selected'] is True
+    assert selected['displayed_event_ids'] == ['e1']
+    assert store.submit('one','edit','按默认设置生成',False)[0] == 202

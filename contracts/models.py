@@ -11,23 +11,76 @@ class Event(Contract):
     label: Literal["made", "probable", "missed", "uncertain"]
     evidence: dict[str, Any] = Field(default_factory=dict)
 
+class SlowMotion(Contract):
+    """Local 0.5x slow motion over source window [event.time-1, event.time).
+
+    The window never extends past the goal; it is clipped to source and clip
+    boundaries at render time. ``event_ids=None`` means every selected event;
+    a non-empty list limits the effect to those event ids.
+    """
+    event_ids: list[str] | None = Field(default=None)
+    factor: float = Field(default=0.5, gt=0, le=1)
+
+    @model_validator(mode="after")
+    def fixed_half_speed(self):
+        # First version supports 0.5x only; the factor is never model output.
+        if self.factor != 0.5:
+            raise ValueError("首版仅支持 0.5 倍慢动作")
+        return self
+
+
+TransitionKind = Literal['fade','dissolve','fadeblack','fadewhite',
+    'wipeleft','wiperight','wipeup','wipedown',
+    'slideleft','slideright','slideup','slidedown',
+    'circleopen','circleclose','pixelize','zoomin']
+
+TRANSITION_LABELS = {
+    'fade':'淡入淡出','dissolve':'溶解','fadeblack':'黑场淡入淡出','fadewhite':'白场淡入淡出',
+    'wipeleft':'向左擦除','wiperight':'向右擦除','wipeup':'向上擦除','wipedown':'向下擦除',
+    'slideleft':'向左滑动','slideright':'向右滑动','slideup':'向上滑动','slidedown':'向下滑动',
+    'circleopen':'圆形展开','circleclose':'圆形收拢','pixelize':'像素化','zoomin':'放大'
+}
+
+class Transition(Contract):
+    """Validated uniform transition between all adjacent output clips."""
+    duration_seconds: float = Field(default=0.3, gt=0, le=5)
+    kind: TransitionKind = 'fade'
+
+
 class EditPlan(Contract):
     before_seconds: float = Field(default=5, ge=0, le=60)
     after_seconds: float = Field(default=2, ge=0, le=60)
     excluded_event_ids: list[str] = Field(default_factory=list)
+    slow_motion: SlowMotion | None = None
+    transition: Transition | None = None
 
 class Operation(Contract):
-    op: Literal["set_before", "add_before", "set_after", "add_after", "exclude"]
+    op: Literal["set_before", "add_before", "set_after", "add_after", "exclude",
+                "add_slow_motion", "remove_slow_motion", "add_transition", "remove_transition"]
     value: float | None = Field(default=None, ge=0, le=60)
     ordinal: int | None = Field(default=None, ge=1)
+    ordinals: list[int] | None = Field(default=None)
+
+    kind: TransitionKind | None = None
+    duration_seconds: float | None = Field(default=None, gt=0, le=5)
 
     @model_validator(mode="after")
     def validate_payload(self):
+        if self.op != 'add_transition' and (self.kind is not None or self.duration_seconds is not None):
+            raise ValueError('transition parameters require add_transition')
         if self.op == "exclude":
-            if self.ordinal is None or self.value is not None:
+            if self.ordinal is None or self.value is not None or self.ordinals is not None:
                 raise ValueError("exclude requires ordinal only")
-        elif self.value is None or self.ordinal is not None:
-            raise ValueError("time operation requires value only")
+        elif self.op in ("set_before", "add_before", "set_after", "add_after"):
+            if self.value is None or self.ordinal is not None or self.ordinals is not None:
+                raise ValueError("time operation requires value only")
+        elif self.op == "add_slow_motion":
+            if self.value is not None or self.ordinal is not None:
+                raise ValueError("add_slow_motion accepts ordinals only")
+            if self.ordinals is not None and (not self.ordinals or any(i < 1 for i in self.ordinals)):
+                raise ValueError("ordinals must be positive one-based display numbers")
+        elif self.value is not None or self.ordinal is not None or self.ordinals is not None:
+            raise ValueError("effect operation accepts no payload")
         return self
 
 class Analysis(Contract):

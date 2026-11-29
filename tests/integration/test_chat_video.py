@@ -46,7 +46,17 @@ def duration(path):
     return float(json.loads(result.stdout)['format']['duration'])
 
 
-@pytest.mark.parametrize("second_label", ["made", "probable"])
+
+
+def confirm_and_generate(client, app, base, headers, ids):
+    assert client.get(base, headers=headers).json()['result'] is None
+    assert client.post(base+'/selection', headers=headers, json={'request_id':'initial-picks','event_ids':ids}).status_code == 200
+    assert not app.state.worker.run_once()
+    assert client.get(base, headers=headers).json()['result'] is None
+    assert client.post(base+'/messages', headers=headers, json={'request_id':'initial-render','text':'按默认设置生成'}).status_code == 202
+    assert app.state.worker.run_once()
+
+@pytest.mark.parametrize('second_label', ['made', 'probable'])
 def test_upload_modify_and_failed_render_preserve_previous_movie(tmp_path, source, second_label):
     calls = {'analysis': 0, 'llm': 0, 'render': 0}
     stages = []
@@ -118,6 +128,7 @@ def test_upload_modify_and_failed_render_preserve_previous_movie(tmp_path, sourc
             assert client.get(base, headers=headers).json()['status'] == 'awaiting_roi'
             assert client.post(base+'/roi',headers=headers,json={'request_id':'roi','roi':{'x1':0,'y1':0,'x2':320,'y2':240},'net_roi':{'x1':140,'y1':60,'x2':180,'y2':100}}).status_code==202
             assert app.state.worker.run_once()
+            confirm_and_generate(client, app, base, headers, ['first','second'])
             first = client.get(base, headers=headers).json()
             assert first['status'] == 'completed', first
             assert first['displayed_event_ids'] == ['first', 'second']
@@ -135,7 +146,8 @@ def test_upload_modify_and_failed_render_preserve_previous_movie(tmp_path, sourc
             assert revised['status'] == 'completed'
             assert revised['displayed_event_ids'] == ['first']
             assert revised['plan'] == {'before_seconds': 8, 'after_seconds': 2,
-                                       'excluded_event_ids': ['second']}
+                                       'excluded_event_ids': ['second'],
+                                       'slow_motion': None, 'transition': None}
             assert revised['result']['revision'] != first['result']['revision']
             movie = client.get(revised['result']['url'], headers=headers)
             assert movie.status_code == 200 and movie.headers['content-type'] == 'video/mp4'
@@ -209,7 +221,10 @@ def test_manually_selected_uncertain_event_renders_without_model(tmp_path, sourc
             state=json.loads(row['state']);state['roi']={'confirmed':True};state['events']=[{'id':'maybe','time':10,'label':'uncertain','evidence':{}}]
             db.execute("UPDATE jobs SET status='completed',state=? WHERE id=?",(json.dumps(state),job['id']))
             db.execute("UPDATE queue SET status='completed' WHERE job_id=?",(job['id'],))
-        assert client.post(base+'/selection',headers=h,json={'request_id':'pick','event_ids':['maybe']}).status_code==202
+        assert client.post(base+'/selection',headers=h,json={'request_id':'pick','event_ids':['maybe']}).status_code==200
+        assert not app.state.worker.run_once()
+        assert client.get(base,headers=h).json()['result'] is None
+        assert client.post(base+'/messages',headers=h,json={'request_id':'generate','text':'按默认设置生成'}).status_code==202
         assert app.state.worker.run_once()
         result=client.get(base,headers=h).json()
         assert result['status']=='completed' and result['displayed_event_ids']==['maybe']
@@ -240,3 +255,87 @@ def test_candidates_are_independent_private_clips(tmp_path, source):
         r=client.get(clip['url'],headers={'X-Task-Token':'token','Range':'bytes=0-127'})
         assert r.status_code==206 and len(r.content)==128
         assert client.get('/api/jobs/one/candidates/unknown',headers={'X-Task-Token':'token'}).status_code==404
+
+
+def test_effects_slow_motion_and_fade_end_to_end(tmp_path, source):
+    """Full API/store/worker/LangGraph/FFmpeg path with simulated recognition and LLM."""
+    calls = {'analysis': 0, 'llm': 0}
+
+    def simulated_recognition(video, work, *, model_path):
+        calls['analysis'] += 1
+        return Analysis(events=[Event(id='first', time=10, label='made'),
+                                Event(id='second', time=24, label='made')],
+                        duration_seconds=30, metadata={'simulated': True})
+
+    def simulated_llm(request):
+        calls['llm'] += 1
+        operations = [{'op': 'add_slow_motion'}, {'op': 'add_transition'}] if calls['llm'] == 1 \
+            else [{'op': 'remove_slow_motion'}]
+        return httpx.Response(200, json={'choices': [{'message': {'content': json.dumps(
+            {'status': 'apply', 'operations': operations})}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(simulated_llm)) as model_client:
+        graph = create_graph(
+            interpreter=OpenAIInterpreter(base_url='https://llm.example.test/v1',
+                api_key='test-only', model='simulated', client=model_client),
+            analyzer=simulated_recognition, renderer=render_highlights)
+
+        def executor(**state):
+            if state.get('operation') == 'prepare_roi':
+                return {'roi': {'width': 320, 'height': 240, 'duration_seconds': 30,
+                                'roi': None, 'net_roi': None, 'confirmed': False}}
+            return graph.invoke(state)
+
+        app = create_app(Settings(data_dir=tmp_path / 'effects-store'), executor=executor)
+        with TestClient(app) as client:
+            job = client.post('/api/jobs', files={'file': ('synthetic.mp4', source.read_bytes(), 'video/mp4')}).json()
+            h = {'X-Task-Token': job['token']}
+            base = '/api/jobs/' + job['id']
+            assert app.state.worker.run_once()
+            assert client.get(base, headers=h).json()['status'] == 'awaiting_roi'
+            assert client.post(base + '/roi', headers=h, json={
+                'request_id': 'roi', 'roi': {'x1': 0, 'y1': 0, 'x2': 320, 'y2': 240},
+                'net_roi': {'x1': 140, 'y1': 60, 'x2': 180, 'y2': 100}}).status_code == 202
+            assert app.state.worker.run_once()
+            confirm_and_generate(client, app, base, h, [e['id'] for e in client.get(base,headers=h).json()['events']])
+            initial = client.get(base, headers=h).json()
+            assert initial['status'] == 'completed'
+            assert initial['plan']['slow_motion'] is None and initial['plan']['transition'] is None
+            assert calls == {'analysis': 1, 'llm': 0}
+            first = tmp_path / 'initial.mp4'
+            first.write_bytes(client.get(initial['result']['url'], headers=h).content)
+            # Intervals [5,12) and [19,26): 7s each, no effects.
+            assert duration(first) == pytest.approx(14, abs=.2)
+
+            assert client.post(base + '/messages', headers=h,
+                json={'request_id': 'edit-effects', 'text': '进球前1秒慢放，添加淡入淡出'}).status_code == 202
+            assert app.state.worker.run_once()
+            slowed = client.get(base, headers=h).json()
+            assert slowed['status'] == 'completed', slowed
+            assert slowed['plan']['slow_motion'] == {'event_ids': None, 'factor': 0.5}
+            assert slowed['plan']['transition'] == {'duration_seconds': 0.3, 'kind': 'fade'}
+            assert slowed['result']['revision'] != initial['result']['revision']
+            movie = tmp_path / 'slowed.mp4'
+            movie.write_bytes(client.get(slowed['result']['url'], headers=h).content)
+            # Each 1s half-speed window adds 1s (14 → 16); the 0.3s fade deducts once.
+            assert duration(movie) == pytest.approx(15.7, abs=.25)
+            subprocess.run(['ffmpeg', '-v', 'error', '-xerror', '-i', str(movie),
+                            '-f', 'null', '-'], check=True, capture_output=True, timeout=30)
+            # The accepted changes were explained before rendering.
+            messages = client.get(base + '/messages', headers=h).json()['messages']
+            summary = next(m['text'] for m in reversed(messages) if m['role'] == 'status'
+                           and '慢动作' in m['text'])
+            assert '淡入淡出' in summary and '全部进球' in summary
+
+            assert client.post(base + '/messages', headers=h,
+                json={'request_id': 'remove-slow', 'text': '去掉慢动作'}).status_code == 202
+            assert app.state.worker.run_once()
+            removed = client.get(base, headers=h).json()
+            assert removed['status'] == 'completed'
+            assert removed['plan']['slow_motion'] is None
+            assert removed['plan']['transition'] == {'duration_seconds': 0.3, 'kind': 'fade'}
+            cleared = tmp_path / 'removed.mp4'
+            cleared.write_bytes(client.get(removed['result']['url'], headers=h).content)
+            assert duration(cleared) == pytest.approx(13.7, abs=.25)
+            # Recognition is reused across both effect edits; the LLM ran twice.
+            assert calls == {'analysis': 1, 'llm': 2}

@@ -54,12 +54,15 @@ p {
   margin: 0;
 }
 .app {
-  max-width: 1240px;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
   margin: auto;
   padding: 0 32px;
 }
 .masthead {
   height: 112px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -105,10 +108,10 @@ p {
   background: #b84316;
 }
 .layout {
-  display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
-  gap: 48px;
-  padding: 40px 0;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 20px 0;
 }
 .guide h1 {
   font-size: 36px;
@@ -170,7 +173,8 @@ p {
   background: white;
   border: 1px solid #ced9e1;
   border-radius: 8px;
-  min-height: 680px;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -192,9 +196,9 @@ p {
 }
 .conversation {
   padding: 24px;
-  min-height: 380px;
+  min-height: 0;
   flex: 1;
-  max-height: 62vh;
+
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
@@ -299,7 +303,7 @@ p {
   text-decoration: underline;
   color: inherit;
 }
-.result {
+.candidate-gallery-message {
   margin: 24px 0 8px;
   border-top: 2px solid #19334a;
   padding-top: 18px;
@@ -311,7 +315,7 @@ p {
   align-items: center;
   margin-bottom: 16px;
 }
-.result h3 {
+.candidate-gallery-message h3 {
   font-size: 19px;
 }
 .result-heading p {
@@ -330,7 +334,7 @@ p {
   border-radius: 3px;
   white-space: nowrap;
 }
-.result video {
+.candidate-gallery-message video {
   display: block;
   width: 100%;
   max-height: 340px;
@@ -573,7 +577,7 @@ p {
   .result-heading {
     gap: 8px;
   }
-  .result h3 {
+  .candidate-gallery-message h3 {
     font-size: 17px;
   }
   .download {
@@ -622,3 +626,51 @@ p {
 .candidate-gallery .candidate-message video { height:180px; object-fit:contain; background:#e3e9ee; border-radius:8px; }
 .candidate-gallery .candidate-message p { font-size:13px; }
 .layout > *, .chat, .conversation { min-width:0; }
+
+/* Keep the conversation in the available viewport on every screen size. */
+.layout { display: flex; }
+.chat { min-height: 0; }
+.conversation { min-height: 0; max-height: none; }
+.chat-heading, .composer { flex-shrink: 0; }
+.welcome-content {
+  background: #edf2f5;
+  padding: 16px;
+  border-radius: 2px 12px 12px 12px;
+}
+.welcome-content h1 { font-size: 23px; line-height: 1.45; margin-bottom: 12px; }
+.welcome-content p { background: transparent; padding: 0; }
+.welcome-content p + p { margin-top: 12px; }
+.welcome-content .guide-foot { font-size: 13px; color: #405c70; }
+.upload-message .upload-box { margin: 0; max-width: 420px; display: block; padding: 16px; }
+.upload-message .limits { background: transparent; padding: 0; margin-top: 12px; font-size: 12px; }
+
+.welcome-content { background: linear-gradient(125deg,#edf5f9,#f7f3ed); border:1px solid #dce5eb; padding:24px; }
+.welcome-content h1 { font-size:28px; color:#19334a; margin-bottom:16px; }
+.welcome-content .welcome { font-size:16px; }
+.upload-message .upload-box { border:0; background:transparent; padding:0; max-width:460px; }
+.upload-button { gap:24px; padding:18px 22px; border-radius:14px; background:linear-gradient(115deg,#a93c15,#cc5927); box-shadow:0 5px 16px #b8431626; transition:transform .15s,box-shadow .15s; }
+.upload-button:not(.disabled):hover { transform:translateY(-2px); box-shadow:0 8px 20px #b8431638; }
+.upload-button .upload-button-copy { font-size:15px; line-height:1.6; }
+.upload-button-copy strong,.upload-button-copy small { display:block; }
+.upload-button-copy small { font-size:12px; font-weight:400; opacity:.85; }
+.candidate-gallery-message { border-top:0; padding:16px; background:#f5f8fa; border-radius:12px; }
+.highlight-message video { display:block; width:100%; max-height:460px; margin:12px 0; border-radius:12px; background:#152c3e; }
+.editing-prompt button { margin-top:12px; padding:8px 16px; color:#a93c15; background:#fff6ef; border:1px solid #e3bda9; border-radius:8px; }
+
+/* Keep each conversation item readable within the full-width chat. */
+.timeline-message > .message,
+.timeline-message > .notice,
+.timeline-message > .error {
+  width: fit-content;
+  max-width: min(680px, 85%);
+}
+.timeline-message > .message.user { max-width: min(520px, 75%); margin-left: auto; }
+.timeline-message > .candidate-gallery-message,
+.timeline-message > .roi-message,
+.timeline-message > .highlight-message { width: 100%; max-width: min(680px, 85%); }
+@media (max-width: 700px) {
+  .timeline-message > .message,
+  .timeline-message > .notice,
+  .timeline-message > .error { max-width: 100%; }
+  .timeline-message > .message.user { max-width: 90%; }
+}

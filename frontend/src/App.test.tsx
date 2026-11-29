@@ -96,7 +96,7 @@ test("rejects oversized upload in chat", async () => {
   expect(await screen.findByText(/视频超过/)).toBeVisible();
   expect(mock.upload).not.toHaveBeenCalled();
 });
-test("uploads, persists credentials, plays secure result and numbers displayed events", async () => {
+test("uploads, persists credentials and plays secure candidate videos", async () => {
   mock.upload.mockResolvedValue({
     id: "one",
     token: "secret /?",
@@ -107,14 +107,9 @@ test("uploads, persists credentials, plays secure result and numbers displayed e
   fireEvent.change(screen.getByLabelText("选择篮球视频"), {
     target: { files: [new File(["video"], "game.mp4", { type: "video/mp4" })] },
   });
-  const download = await screen.findByRole("link", { name: "下载集锦" });
-  expect(download.getAttribute("href")).toContain("token=secret+%2F%3F");
-  expect(screen.getByLabelText("进球集锦播放器")).toHaveAttribute(
-    "src",
-    expect.stringContaining("revision=r1"),
-  );
-  expect(screen.getByText("第 1 球")).toBeVisible();
-  expect(screen.getByText("00:12.5")).toBeVisible();
+  const candidate = await screen.findByLabelText("候选 1 独立视频");
+  expect(candidate.getAttribute("src")).toContain("token=secret+%2F%3F");
+  expect(screen.getByLabelText("进球集锦播放器")).toBeVisible();
   expect(localStorage.getItem("basketball-session")).toContain("one");
 });
 test("restores messages and blocks editing while busy, allowing progress", async () => {
@@ -153,7 +148,7 @@ test("retains request id when retrying a failed relative edit", async () => {
     .mockRejectedValueOnce(new Error("网络断开"))
     .mockResolvedValueOnce({ status: "queued" });
   render(<App />);
-  await screen.findByRole("link", { name: "下载集锦" });
+  await screen.findByRole("heading", { name: "选择要保留的进球" });
   await userEvent.type(screen.getByRole("textbox"), "每球前面多留三秒");
   await userEvent.click(screen.getByRole("button", { name: "发送" }));
   await screen.findByText(/网络断开/);
@@ -164,7 +159,7 @@ test("retains request id when retrying a failed relative edit", async () => {
   );
 });
 
-test("failed rerender keeps the previous playable result and displayed ordinals", async () => {
+test("failed rerender keeps candidate previews and reports the error", async () => {
   localStorage.setItem(
     "basketball-session",
     JSON.stringify({ id: "one", token: "secret" }),
@@ -175,9 +170,10 @@ test("failed rerender keeps the previous playable result and displayed ordinals"
     error: "模型暂不可用",
   });
   render(<App />);
-  expect(await screen.findByRole("link", { name: "下载集锦" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "选择要保留的进球" })).toBeVisible();
   expect(screen.getByText("模型暂不可用")).toBeVisible();
-  expect(screen.getByText(/上一份可用集锦/)).toBeVisible();
+  expect(screen.getByLabelText("候选 1 独立视频")).toBeVisible();
+  expect(screen.getByLabelText("进球集锦播放器")).toBeVisible();
 });
 test("new upload waits for explicit context reset and Escape cancels", async () => {
   localStorage.setItem(
@@ -185,7 +181,7 @@ test("new upload waits for explicit context reset and Escape cancels", async () 
     JSON.stringify({ id: "one", token: "secret" }),
   );
   render(<App />);
-  await screen.findByRole("link", { name: "下载集锦" });
+  await screen.findByRole("heading", { name: "选择要保留的进球" });
   fireEvent.change(screen.getByLabelText("选择篮球视频"), {
     target: { files: [new File(["v"], "other.mp4", { type: "video/mp4" })] },
   });
@@ -200,7 +196,7 @@ test("unmount aborts status requests so an old session cannot update the UI", as
     JSON.stringify({ id: "one", token: "secret" }),
   );
   const { unmount } = render(<App />);
-  await screen.findByRole("link", { name: "下载集锦" });
+  await screen.findByRole("heading", { name: "选择要保留的进球" });
   const signal = mock.job.mock.calls[0][1] as AbortSignal;
   unmount();
   expect(signal.aborted).toBe(true);
@@ -243,7 +239,7 @@ test("lost edit response survives progress and refresh with the same mutation UU
     .mockResolvedValueOnce({ status: "completed" })
     .mockResolvedValueOnce({ status: "queued" });
   const view = render(<App />);
-  await screen.findByRole("link", { name: "下载集锦" });
+  await screen.findByRole("heading", { name: "选择要保留的进球" });
   await userEvent.type(screen.getByRole("textbox"), "每球前面多留三秒");
   await userEvent.click(screen.getByRole("button", { name: "发送" }));
   await screen.findByText(/响应丢失/);
@@ -262,7 +258,7 @@ test("lost edit response survives progress and refresh with the same mutation UU
   expect(mock.send.mock.calls[1][1].request_id).not.toBe(original);
   view.unmount();
   render(<App />);
-  await screen.findByRole("link", { name: "下载集锦" });
+  await screen.findByRole("heading", { name: "选择要保留的进球" });
   expect(screen.getByRole("textbox")).toHaveValue("每球前面多留三秒");
   await userEvent.click(screen.getByRole("button", { name: "发送" }));
   await waitFor(() => expect(mock.send).toHaveBeenCalledTimes(3));
@@ -278,7 +274,7 @@ test("unresolved mutation blocks other mutations but progress remains available"
     }),
   );
   render(<App />);
-  await screen.findByRole("link", { name: "下载集锦" });
+  await screen.findByRole("heading", { name: "选择要保留的进球" });
   await userEvent.clear(screen.getByRole("textbox"));
   await userEvent.type(screen.getByRole("textbox"), "去掉第二球");
   expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
@@ -346,12 +342,12 @@ test("completed analysis without a movie never claims highlights are ready", asy
 });
 
 
-test("likely goals are explicitly marked in the result list", async () => {
+test("likely goals are explicitly marked in candidate previews", async () => {
   localStorage.setItem("basketball-session", JSON.stringify({id:"one",token:"secret"}));
   mock.job.mockResolvedValue({...completed,events:[{id:"e1",time:12.5,label:"made"},{id:"e2",time:25,label:"probable"}]});
   render(<App />);
-  expect(await screen.findByText("疑似进球")).toBeVisible();
-  expect(screen.getByText("确认进球")).toBeVisible();
+  expect(await screen.findByText(/候选.*疑似进球/)).toBeVisible();
+  expect(screen.getByText(/候选.*模型确认/)).toBeVisible();
 });
 
 
@@ -360,7 +356,7 @@ test("user can pick an uncertain candidate even when no movie was generated", as
   mock.job.mockResolvedValue({...completed,result:null,displayed_event_ids:[],events:[{id:"u1",time:12,label:"uncertain"}],candidate_clips:{u1:{status:"ready",url:"/api/jobs/one/candidates/u1"}}});
   render(<App />);
   await userEvent.click(await screen.findByRole("checkbox",{name:/候选 1/}));
-  await userEvent.click(screen.getByRole("button",{name:/按选择生成集锦/}));
+  await userEvent.click(screen.getByRole("button",{name:/确认保留这些进球/}));
   expect(mock.select).toHaveBeenCalledWith(expect.objectContaining({id:"one"}),expect.objectContaining({event_ids:["u1"],request_id:expect.any(String)}),expect.any(AbortSignal));
 });
 
@@ -396,4 +392,90 @@ test('candidates share a horizontal gallery and have event frame posters', async
  const gallery=await screen.findByRole('region',{name:'横向浏览候选视频'});
  expect(gallery.querySelectorAll('video')).toHaveLength(2);
  expect(gallery.querySelector('video')).toHaveAttribute('poster',expect.stringContaining('/poster?'));
+});
+
+
+test("welcome and upload are the first two assistant messages in the full chat", () => {
+  const { container } = render(<App />);
+  const log = screen.getByRole("log", { name: "聊天消息" });
+  const messages = log.querySelectorAll("article.message");
+  expect(messages[0]).toHaveTextContent("你好，我是篮球进球剪辑助手");
+  expect(messages[0]).toHaveTextContent("按默认设置生成");
+  expect(messages[1]).toContainElement(screen.getByLabelText("选择篮球视频"));
+  expect(container.querySelector("aside.guide")).toBeNull();
+});
+
+test("completed highlight is a chat message while preserving candidate previews", async () => {
+  localStorage.setItem("basketball-session", JSON.stringify({id:"one",token:"secret"}));
+  const { container } = render(<App />);
+  expect(await screen.findByLabelText("候选 1 独立视频")).toBeVisible();
+  expect(container.querySelector("article.result")).toBeNull();
+  expect(screen.getByLabelText("进球集锦播放器").closest("article")).toHaveClass("message", "assistant");
+  expect(screen.getByRole("link", {name:"下载集锦"})).toBeVisible();
+});
+
+
+test("confirming candidates only confirms selection and then asks for editing requirements", async () => {
+  localStorage.setItem("basketball-session", JSON.stringify({id:"one",token:"secret"}));
+  mock.job.mockResolvedValue({...completed,result:null,selection_confirmed:false});
+  render(<App />);
+  await userEvent.click(await screen.findByLabelText("候选 1 00:12.5"));
+  await userEvent.click(screen.getByRole("button",{name:/确认保留这些进球/}));
+  expect(mock.select).toHaveBeenCalled();
+  expect(mock.send).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText("进球集锦播放器")).not.toBeInTheDocument();
+});
+
+test("confirmed selection invites an instruction before showing a highlight", async () => {
+  localStorage.setItem("basketball-session", JSON.stringify({id:"one",token:"secret"}));
+  mock.job.mockResolvedValue({...completed,result:null,selection_confirmed:true});
+  render(<App />);
+  expect(await screen.findByText(/已确认选择。想怎样呈现/)).toBeVisible();
+  expect(screen.queryByRole("heading", {name:"选择要保留的进球"})).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("候选 1 独立视频")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button",{name:"按默认设置生成"}));
+  expect(screen.getByRole("textbox")).toHaveValue("按默认设置生成");
+  expect(mock.send).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button",{name:"发送"}));
+  await waitFor(()=>expect(mock.send).toHaveBeenCalled());
+});
+
+
+test("later chat replies append below an existing candidate message", async () => {
+  localStorage.setItem("basketball-session", JSON.stringify({id:"one",token:"secret"}));
+  let push: (snapshot:any)=>void = () => {};
+  mock.watch.mockImplementation((_s:any,receive:any,signal:AbortSignal)=>{
+    push=receive;
+    return new Promise<void>(resolve=>signal.addEventListener("abort",()=>resolve(),{once:true}));
+  });
+  const job={...completed,result:null,selection_confirmed:false};
+  mock.job.mockResolvedValue(job);
+  mock.messages.mockResolvedValue({messages:[{id:"recognized",role:"assistant",text:"识别完成，请选择进球"}]});
+  render(<App />);
+  const candidates=await screen.findByRole("heading",{name:"选择要保留的进球"});
+  await act(async()=>push({job,messages:[
+    {id:"recognized",role:"assistant",text:"识别完成，请选择进球"},
+    {id:"question",role:"user",text:"这条候选不太确定"},
+    {id:"reply",role:"assistant",text:"可以先预览，再决定是否保留"}
+  ]}));
+  const reply=screen.getByText("可以先预览，再决定是否保留");
+  expect(candidates.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByText("这条候选不太确定").compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+
+test("refresh places the editing question before subsequent natural language messages", async () => {
+  localStorage.setItem("basketball-session", JSON.stringify({id:"one",token:"secret"}));
+  mock.job.mockResolvedValue({...completed,result:null,selection_confirmed:true});
+  mock.messages.mockResolvedValue({messages:[
+    {id:"selection",role:"assistant",kind:"editing",text:"请告诉我剪辑要求"},
+    {id:"instruction",role:"user",text:"前面保留八秒，加慢动作"},
+    {id:"clarify",role:"assistant",text:"你希望哪些进球慢放？"}
+  ]});
+  render(<App />);
+  const question=await screen.findByText(/已确认选择。想怎样呈现/);
+  const instruction=screen.getByText("前面保留八秒，加慢动作");
+  expect(question.compareDocumentPosition(instruction) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByRole("heading",{name:"选择要保留的进球"})).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("进球集锦播放器")).not.toBeInTheDocument();
 });

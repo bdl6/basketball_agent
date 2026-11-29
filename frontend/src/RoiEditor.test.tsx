@@ -9,12 +9,28 @@ test('pointer coordinates account for letterboxing and clamp to source', () => {
   expect(sourcePoint(999,999,rect,1000,500)).toEqual({x:1000,y:500});
 });
 
-test('requires both regions and submits source pixel coordinates', () => {
+test('hides pixel inputs and confirms valid regions selected on the video', () => {
   const confirm = vi.fn();
-  render(<RoiEditor src='/video' value={{width:1000,height:600,duration_seconds:10,roi:null,net_roi:null,confirmed:false}} disabled={false} onConfirm={confirm}/>);
+  const value = {width:1000,height:600,duration_seconds:10,roi:null,net_roi:null,confirmed:false};
+  const {unmount} = render(<RoiEditor src='/video' value={value} disabled={false} onConfirm={confirm}/>);
   expect(screen.getByRole('button',{name:'确认区域并开始识别'})).toBeDisabled();
-  for (const [name,value] of [['投篮分析区 x1',0],['投篮分析区 y1',0],['投篮分析区 x2',1000],['投篮分析区 y2',600],['篮网区域 x1',400],['篮网区域 y1',200],['篮网区域 x2',500],['篮网区域 y2',300]] as const)
-    fireEvent.change(screen.getByLabelText(name),{target:{value:String(value)}});
+  expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
+  expect(screen.queryByText(/原视频像素/)).not.toBeInTheDocument();
+  unmount();
+  render(<RoiEditor src='/video' value={{...value,roi:{x1:0,y1:0,x2:1000,y2:600},net_roi:{x1:400,y1:200,x2:500,y2:300}}} disabled={false} onConfirm={confirm}/>);
   fireEvent.click(screen.getByRole('button',{name:'确认区域并开始识别'}));
   expect(confirm).toHaveBeenCalledWith({x1:0,y1:0,x2:1000,y2:600},{x1:400,y1:200,x2:500,y2:300});
+});
+
+
+test('starts preview at the beginning even when an existing task suggests another frame', () => {
+  render(<RoiEditor src='/video' value={{width:1000,height:600,duration_seconds:30,roi:null,net_roi:null,confirmed:false,preview_time_seconds:12}} disabled={false} onConfirm={vi.fn()}/>);
+  const video = screen.getByLabelText('区域设置视频') as HTMLVideoElement;
+  video.currentTime = 12;
+  fireEvent.loadedMetadata(video);
+  expect(video.currentTime).toBe(0);
+  expect(screen.getByLabelText('预览时间')).toHaveValue('0');
+  vi.spyOn(video, 'pause').mockImplementation(() => {});
+  fireEvent.change(screen.getByLabelText('预览时间'), {target:{value:'5'}});
+  expect(video.currentTime).toBe(5);
 });

@@ -37,12 +37,13 @@ const stages: Record<Job["status"], string> = {
   interrupted: "处理已中断",
 };
 const jobLabel = (j: Job) => j.status === "completed" && !j.result
-  ? "分析已完成，未生成集锦" : stages[j.status];
+  ? j.selection_confirmed ? "等待剪辑要求" : j.events.length ? "等待选择进球" : "没有找到候选进球" : stages[j.status];
 const active = (j: Job | null) =>
   !!j && ["queued", "preparing_roi", "analyzing", "rendering"].includes(j.status);
 const examples = [
-  "每球前面改成 8 秒",
-  "每球后面多留 1 秒",
+  "进球前1秒慢放",
+  "片段间淡入淡出",
+  "每球前面多留 1 秒",
   "去掉第二球",
   "查看进度",
 ];
@@ -75,6 +76,7 @@ export default function App() {
   const [picks, setPicks] = useState<string[]>([]);
   const requestedPreviews = useRef(new Set<string>());
   const selectionRequest = useRef<{key:string; id:string} | null>(null);
+  const timelineAnchors = useRef<{session?:string; anchors:Map<string,string|null>}>({anchors:new Map()});
   const roiRequest = useRef<{key:string; id:string} | null>(null);
   const pickKey = JSON.stringify([session?.id,job?.events,job?.displayed_event_ids]);
   useEffect(() => {
@@ -186,12 +188,13 @@ export default function App() {
     setText((value) => (value.trim() === pending.text ? "" : value));
   }, [messages, session]);
   useEffect(() => {
-    end.current?.scrollIntoView?.({ block: "nearest", behavior: "auto" });
+    if (messages.length || local.length || job)
+      end.current?.scrollIntoView?.({ block: "nearest", behavior: "auto" });
   }, [messages.length, local.length, job?.status]);
   function note(message: string) {
     setLocal((v) => [
       ...v,
-      { id: crypto.randomUUID(), role: "assistant", text: message },
+      { id: crypto.randomUUID(), role: "assistant", text: message, created_at: new Date().toISOString() },
     ]);
   }
   useEffect(() => {
@@ -215,7 +218,7 @@ export default function App() {
       await api.select(session,{request_id:selectionRequest.current.id,event_ids:picks},c.signal);
       if (c.signal.aborted || version !== generation.current) return;
       selectionRequest.current = null;
-      setJob(j => j ? {...j,status:"queued"} : j);
+      setJob(j => j ? {...j,status:"completed",selection_confirmed:true,result:null,displayed_event_ids:picks} : j);
       setRefresh(v => v+1);
     } catch(e) { if (!c.signal.aborted && version===generation.current) setError(reason(e)); }
     finally { if (version===generation.current) setSending(false); }
@@ -317,6 +320,10 @@ export default function App() {
       note('请先确认画面中的投篮分析区和篮网区域，然后我会开始识别。');
       return;
     }
+    if (!isProgress && job && !job.result && !job.selection_confirmed) {
+      note("请先勾选候选视频并确认保留的进球，再告诉我剪辑要求。");
+      return;
+    }
     const isRetry = session.pending?.text === value;
     if (session.pending && !isProgress && !isRetry) {
       note("上一条剪辑指令尚未确认。请重发原指令，或查看进度后等待消息恢复。");
@@ -367,10 +374,6 @@ export default function App() {
       if (version === generation.current) setSending(false);
     }
   }
-  const visible =
-    job?.displayed_event_ids
-      .map((id) => job.events.find((e) => e.id === id))
-      .filter((e): e is NonNullable<typeof e> => !!e) || [];
   return (
     <div className="app">
       <header className="masthead">
@@ -388,22 +391,75 @@ export default function App() {
         </span>
       </header>
       <main className="layout">
-        <aside className="guide">
+
+        <section id="chat" className="chat" aria-label="篮球剪辑聊天">
+          <div className="chat-heading">
+            <h2>剪辑对话</h2>
+            <span>一个视频，一次好球集锦</span>
+          </div>
+          <div
+            className="conversation"
+            role="log"
+            aria-label="聊天消息"
+            aria-live="polite"
+          >
+            {(() => {
+              // Text and interactive messages share one ordered conversation.
+              const ordered = [...messages, ...local].filter(m => m.role !== "status")
+                .map((message,index) => ({message,index}))
+                .sort((a,b) => a.message.created_at && b.message.created_at
+                  ? a.message.created_at.localeCompare(b.message.created_at) || a.index-b.index : a.index-b.index)
+                .map(({message}) => message);
+              if (timelineAnchors.current.session !== session?.id) {
+                timelineAnchors.current = {session:session?.id, anchors:new Map()};
+              }
+              const items = ordered.map((m,index) => ({id:m.id,order:index,node:(
+                <article className={"message " + m.role}>
+                  <span className="speaker">{m.role === "user" ? "你" : "好球助手"}</span>
+                  <p>{m.text}</p>
+                </article>
+              )}));
+              const add = (id:string, visible:boolean, node: React.ReactNode, first?:number) => {
+                if (!visible) return;
+                const anchors=timelineAnchors.current.anchors;
+                if (!anchors.has(id)) anchors.set(id, ordered[ordered.length-1]?.id || null);
+                const kind = id.startsWith("highlight:") ? "highlight" : id === "candidates" ? "candidates" : id === "editing" ? "editing" : null;
+                const durable = kind ? [...ordered].reverse().find(m=>m.kind===kind) : undefined;
+                const anchor=durable?.id ?? anchors.get(id);
+                if (durable) { const existing=items.findIndex(item=>item.id===durable.id); if(existing>=0) items.splice(existing,1); }
+                const index=anchor ? ordered.findIndex(m=>m.id===anchor) : -1;
+                items.push({id,order:first ?? index+.5,node:<>{node}</>});
+              };
+              add("welcome", true, <>
+<article className="message assistant welcome-message" aria-label="欢迎介绍">
+              <span className="speaker">好球助手</span>
+              <div className="welcome-content">
           <h1>
             留下进球，
             <br />
             把精彩连起来。
           </h1>
           <p className="welcome">
-            你好，我是篮球进球剪辑助手。我可以从固定机位、篮筐清晰的篮球视频中寻找可靠进球，生成可播放、下载的集锦。请先点击下方按钮上传一段短视频。
+            你好，我是篮球进球剪辑助手。把球场上的精彩交给我，我们一起剪出你的好球集锦。
           </p>
-          <p>上传后，请先确认投篮分析区和篮网区域。我会使用原项目的识别流程寻找候选。默认每球保留前 5 秒、后 2 秒，疑似进球可以逐条预览核对。</p>
+          <p>上传视频 → 确认识别区域 → 挑选进球 → 告诉我剪辑要求。适合固定机位、篮筐清晰的篮球视频；每条候选都能单独播放，确认进球和疑似进球由你决定保留。</p>
+          <p className="guide-foot">
+            选好进球后，直接说出你的剪辑要求。
+            <br />
+            例如：“每球前面留 5 秒，进球前 1 秒慢放”。也可以说“按默认设置生成”。
+          </p>
+              </div>
+            </article>
+              </>, -2);
+              add("upload", true, <>
+<article className="message assistant upload-message" aria-label="上传视频">
+              <span className="speaker">好球助手</span>
           <div className="upload-box">
             <label
               className={"upload-button " + (busy || !config ? "disabled" : "")}
               htmlFor="video-upload"
             >
-              {session ? "上传新视频" : "上传篮球视频"}
+              <span className="upload-button-copy"><strong>{session ? "上传新视频" : "上传篮球视频"}</strong><small>选择视频，开始收集你的精彩时刻</small></span>
               <span aria-hidden="true">＋</span>
             </label>
             <input
@@ -437,45 +493,10 @@ export default function App() {
               </p>
             )}
           </div>
-          <p className="guide-foot">
-            生成后，直接说出你的剪辑要求。
-            <br />
-            例如：“去掉第二球，每球前面多留三秒”。
-          </p>
-        </aside>
-        <section id="chat" className="chat" aria-label="篮球剪辑聊天">
-          <div className="chat-heading">
-            <h2>剪辑对话</h2>
-            <span>一个视频，一次好球集锦</span>
-          </div>
-          <div
-            className="conversation"
-            role="log"
-            aria-label="聊天消息"
-            aria-live="polite"
-          >
-            {!session && !local.length && (
-              <div className="empty">
-                <span className="court-mark" aria-hidden="true">
-                  ⌒
-                </span>
-                <h3>从一段球场视频开始</h3>
-                <p>
-                  上传后，先确认画面上的两个识别区域，再开始分析进球并生成集锦。
-                  <br />
-                  剪辑完成后，还可以在这里调整。
-                </p>
-              </div>
-            )}
-            {[...messages, ...local].filter(m => m.role !== "status").map((m) => (
-              <article key={m.id} className={"message " + m.role}>
-                <span className="speaker">
-                  {m.role === "user" ? "你" : "好球助手"}
-                </span>
-                <p>{m.text}</p>
-              </article>
-            ))}
-            {uploading && (
+            </article>
+              </>, -1);
+              add("upload-progress", uploading, <>
+{uploading && (
               <div className="notice" role="status">
                 <strong>
                   {progress === 100
@@ -485,7 +506,9 @@ export default function App() {
                 <progress max="100" value={progress} aria-label="上传进度" />
               </div>
             )}
-            {job && (
+              </>);
+              add("progress:"+job?.status+":"+messages[messages.length-1]?.id, !!job, <>
+{job && (
               <div className={"notice " + job.status} role="status">
                 <strong>{["preparing_roi", "analyzing", "rendering"].includes(job.status)
                   ? [...messages].reverse().find(m => m.role === "status")?.text || jobLabel(job)
@@ -503,7 +526,9 @@ export default function App() {
                 )}
               </div>
             )}
-            {offline && (
+              </>);
+              add("offline", offline, <>
+{offline && (
               <div className="error" role="alert">
                 暂时无法更新进度，正在尝试重新连接。
                 <button onClick={() => setRefresh((v) => v + 1)}>
@@ -511,11 +536,15 @@ export default function App() {
                 </button>
               </div>
             )}
-            {session && job?.roi && !job.roi.confirmed && job.roi.width>0 && <RoiEditor
+              </>);
+              add("roi", !!(session && job?.roi && !job.roi.confirmed && job.roi.width>0), <>
+{session && job?.roi && !job.roi.confirmed && job.roi.width>0 && <article className="message assistant roi-message"><span className="speaker">好球助手 · 确认识别区域</span><RoiEditor
               key={session.id+JSON.stringify(job.roi)} value={job.roi}
               src={mediaUrl(`/api/jobs/${session.id}/source`,session)} disabled={busy}
-              onConfirm={(roi,net)=>void confirmRoi(roi,net)}/>}
-            {session?.pending && (
+              onConfirm={(roi,net)=>void confirmRoi(roi,net)}/></article>}
+              </>);
+              add("pending", !!session?.pending, <>
+{session?.pending && (
               <div className="notice" role="status">
                 上一条剪辑指令尚未确认，可重发原指令或查看进度。确认前暂不接受其他修改。
                 <button
@@ -528,13 +557,18 @@ export default function App() {
                 </button>
               </div>
             )}
-            {error && (
+              </>);
+              add("error", !!error, <>
+{error && (
               <div className="error" role="alert">
                 {error}
               </div>
             )}
-            {job && session && job.events.some(e => e.label !== "missed") && (
-              <article className="result candidate-gallery-message">
+              </>);
+              add("candidates", !!(job && session && !job.selection_confirmed && job.events.some(e=>e.label!=="missed")), <>
+{job && session && !job.selection_confirmed && job.events.some(e => e.label !== "missed") && (
+              <article className="message assistant candidate-gallery-message">
+                <span className="speaker">好球助手 · 选择进球</span>
                 <h3>选择要保留的进球</h3>
                 <p>确认进球是模型的高置信判断；疑似及不确定事件需要你核对。勾选只影响剪辑，不改变识别结论。</p>
                 {job.events.some(e=>e.label!=="missed" && !job.candidate_clips?.[e.id]) && <p role="status">正在逐条生成独立候选视频，生成后会自动出现在这里。</p>}
@@ -554,56 +588,27 @@ export default function App() {
                 </div>
                 <button type="button" disabled={busy} onClick={()=>void api.prepareCandidates(session).catch(e=>setError(reason(e)))}>重新准备候选短视频</button>
                 <button type="button" className="send" disabled={busy || !picks.length} onClick={() => void submitSelection()}>
-                  按选择生成集锦（{picks.length}）</button>
+                  确认保留这些进球（{picks.length}）</button>
               </article>
             )}
-            {job?.result && session && (
-              <article className="result">
-                <div className="result-heading">
-                  <div>
-                    <h3>你的进球集锦</h3>
-                    <p>
-                      {visible.length} 个进球
-                      {active(job) || job.status === "failed"
-                        ? " · 上一份可用集锦"
-                        : ""}
-                    </p>
-                  </div>
-                  <a
-                    className="download"
-                    href={mediaUrl(job.result.download_url, session)}
-                    download
-                    referrerPolicy="no-referrer"
-                  >
-                    下载集锦
-                  </a>
-                </div>
-                <video
-                  key={job.result.revision}
-                  aria-label="进球集锦播放器"
-                  controls
-                  preload="metadata"
-                  src={mediaUrl(job.result.url, session)}
-                  onError={() =>
-                    setError(
-                      "视频暂时无法播放，请尝试下载，或重新连接服务后刷新。",
-                    )
-                  }
-                />
-                <ol className="events" aria-label="当前集锦进球">
-                  {visible.map((e, i) => (
-                    <li key={e.id}>
-                      <span>第 {i + 1} 球</span>
-                      <span>{e.label === "probable" ? "疑似进球" : e.label === "made" ? "确认进球" : "用户选入·不确定"}</span>
-                      <time>{time(e.time)}</time>
-                    </li>
-                  ))}
-                </ol>
-                <p className="result-hint">
-                  时间点对应原视频。疑似进球尚未确认命中，可说“去掉第几球”排除。
-                </p>
-              </article>
-            )}
+              </>);
+              add("editing", !!(job?.selection_confirmed && !job.result), <>
+{job?.selection_confirmed && !job.result && <article className="message assistant editing-prompt">
+              <span className="speaker">好球助手 · 剪辑要求</span>
+              <p>已确认选择。想怎样呈现这些好球？告诉我前后时长、慢动作或转场要求，收到后我再开始生成。</p>
+              <button type="button" onClick={() => {setText("按默认设置生成"); field.current?.focus();}}>按默认设置生成</button>
+            </article>}
+              </>);
+              add("highlight:"+job?.result?.revision, !!(job?.result && session), <>
+{job?.result && session && <article className="message assistant highlight-message">
+              <span className="speaker">好球助手 · 你的进球集锦</span>
+              <p>集锦已就绪，播放看看吧。还想调整？继续告诉我。</p>
+              <video key={job.result.revision} aria-label="进球集锦播放器" controls preload="metadata" src={mediaUrl(job.result.url, session)} />
+              <a className="download" href={mediaUrl(job.result.download_url,session)} download referrerPolicy="no-referrer">下载集锦</a>
+            </article>}
+              </>);
+              return items.sort((a,b)=>a.order-b.order).map(item=><div className="timeline-message" key={item.id}>{item.node}</div>);
+            })()}
             <div ref={end} />
           </div>
           <div className="composer">
@@ -674,7 +679,7 @@ export default function App() {
             <p className="composer-hint">
               {busy
                 ? "处理期间仅支持“查看进度”。"
-                : "Enter 发送，Shift + Enter 换行。仅支持时长调整、去掉进球与查看进度。"}
+                : "Enter 发送，Shift + Enter 换行。支持时长调整、去掉进球、进球前1秒慢放、片段间多种转场（如“0.5秒向左滑动”）与查看进度。"}
             </p>
           </div>
         </section>

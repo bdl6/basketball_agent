@@ -16,6 +16,9 @@ from fastapi import FastAPI, File, Header, HTTPException, UploadFile, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from .store import Store
+from .env import load_env
+
+load_env()
 
 
 class Settings(BaseModel):
@@ -167,6 +170,7 @@ def create_app(settings=None, *, probe=probe_duration, executor=None):
             error=state["error"],
             candidate_clips=public_clips(state),
             roi=state.get('roi'),
+            selection_confirmed=state.get('selection_confirmed', False),
         )
 
     @app.post('/api/jobs/{jid}/roi')
@@ -246,7 +250,7 @@ def create_app(settings=None, *, probe=probe_duration, executor=None):
         ids = list(dict.fromkeys(payload.event_ids))
         if not set(ids) <= allowed:
             raise HTTPException(422, '选择包含不存在或明确未进的事件')
-        code, body = store.submit(jid,payload.request_id,'按勾选的候选生成集锦',False,selection=ids)
+        code, body = store.submit(jid,payload.request_id,'确认保留勾选的进球',False,selection=ids)
         return JSONResponse(body,status_code=code)
 
     @app.get("/api/jobs/{jid}/events")

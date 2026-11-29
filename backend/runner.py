@@ -5,6 +5,9 @@ import sys
 import time
 from pathlib import Path
 from .errors import public_error
+from .env import load_env
+
+load_env()
 
 
 def main():

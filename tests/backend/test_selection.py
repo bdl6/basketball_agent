@@ -8,7 +8,7 @@ import json
 def test_manual_selection_keeps_uncertain_label_and_skips_llm(tmp_path):
     seen=[]
     def execute(**args):
-        assert args['text'] is None
+        assert args['text'] == '每球前面留5秒，后面2秒'
         assert args['events'][1]['label']=='uncertain'
         assert args['events'][1]['evidence']['user_selected'] is True
         selected=build_intervals([Event.model_validate(e) for e in args['events']],EditPlan.model_validate(args['plan']),20)[1]
@@ -29,8 +29,13 @@ def test_manual_selection_keeps_uncertain_label_and_skips_llm(tmp_path):
         assert c.get('/api/jobs/one/source').status_code==404
         assert c.get('/api/jobs/one/source',headers=h).status_code==200
         assert c.post(endpoint,json={**payload,'event_ids':['bad']},headers=h).status_code==422
-        assert c.post(endpoint,json=payload,headers=h).status_code==202
-        assert c.post(endpoint,json=payload,headers=h).status_code==202
+        assert c.post(endpoint,json=payload,headers=h).status_code==200
+        assert c.post(endpoint,json=payload,headers=h).status_code==200
+        assert not app.state.worker.run_once()
+        assert seen == []
+        selected=c.get('/api/jobs/one',headers=h).json()
+        assert selected['selection_confirmed'] and selected['result'] is None
+        assert c.post('/api/jobs/one/messages',headers=h,json={'request_id':'edit1','text':'每球前面留5秒，后面2秒'}).status_code==202
         assert app.state.worker.run_once()
         job=c.get('/api/jobs/one',headers=h).json()
         assert job['displayed_event_ids']==['b'] and seen==['b']

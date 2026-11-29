@@ -10,7 +10,7 @@
 
 先安装本仓库依赖与原项目 `requirements.txt`，准备 FFmpeg/FFprobe 和原项目权重。原项目源码应为包含 `engine/python`、`src`、`scripts` 的完整目录，当前验证版本 hello 返回 `python-v2.20-rim-crossing-event-dedupe`。部署时应固定该源码版本和权重版本。
 
-API 和 worker 的两个终端都设置以下环境变量，`.env.example` 不会自动加载：
+API、worker 和任务子进程统一自动读取仓库根目录的 `.env`（已有进程环境变量优先）。也可在两个终端分别设置以下环境变量；无需每次重复设置：
 
 ```powershell
 # 默认使用仓库内 vendor/basketball-highlight-editor，无需设置 BASKETBALL_ENGINE_ROOT

@@ -3,7 +3,7 @@ from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
 from langgraph.graph import END, START, StateGraph
-from contracts.models import EditPlan, Event
+from contracts.models import EditPlan, Event, TRANSITION_LABELS
 from agent.interpret import Interpretation, OpenAIInterpreter
 from agent.state import AgentState
 from agent.tools import apply_operations, list_events
@@ -25,6 +25,8 @@ def create_graph(*, interpreter=None, analyzer=None, renderer=None):
         if state.get('text') is None:
             return {'interpretation': None, 'result_path': None, 'message': '', 'blocked': False}
         text = state['text']
+        if text.strip() == '按默认设置生成':
+            return {'interpretation': None, 'result_path': None, 'message': '', 'blocked': False}
         pending = state.get('pending_context')
         if pending:
             text = f"原始需求：{pending.get('original_text', '')}\n澄清回复：{text}"
@@ -54,7 +56,7 @@ def create_graph(*, interpreter=None, analyzer=None, renderer=None):
         state['on_stage']('analyzing')
         options = {'on_progress': state['on_stage'], 'roi':state.get('roi'), 'engine_root':state.get('engine_root')} if default_analyzer else {}
         analysis = analyzer(state['video_path'], state['work_dir'], model_path=state['model_path'], **options)
-        return {'events': [event.model_dump() for event in analysis.events]}
+        return {'events': [event.model_dump() for event in analysis.events], 'message': '识别完成，请逐条预览候选并确认保留哪些进球。' if analysis.events else '没有找到候选进球，请尝试其他视频。', 'result_path': None}
 
     def plan(state):
         events = [Event.model_validate(e) for e in state['events']]
@@ -83,10 +85,24 @@ def create_graph(*, interpreter=None, analyzer=None, renderer=None):
             message += f'将排除{details}。'
         if prior:
             message += f'继续排除进球 ID：{"、".join(prior)}。'
+        if plan.slow_motion:
+            if plan.slow_motion.event_ids:
+                slow_ordinals = [i for i, eid in enumerate(displayed, 1) if eid in plan.slow_motion.event_ids]
+                message += f'进球前 1 秒 0.5 倍慢动作（{"、".join(f"第 {i} 球" for i in slow_ordinals)}）。'
+            else:
+                message += '进球前 1 秒 0.5 倍慢动作（全部进球）。'
+        if plan.transition:
+            if len(list_events(events, plan)) > 1:
+                message += f'片段之间 {plan.transition.duration_seconds:g} 秒{TRANSITION_LABELS[plan.transition.kind]}转场。'
+            else:
+                message += '仅一个片段，未添加转场。'
         message += '6/6 生成集锦：处理中。'
+        # Explain the accepted changes before the renderer runs.
         state['on_stage']({'status': 'rendering', 'message': message,
             'excluded_event_ids': excluded, 'excluded_ordinals': ordinals,
-            'before_seconds': plan.before_seconds, 'after_seconds': plan.after_seconds})
+            'before_seconds': plan.before_seconds, 'after_seconds': plan.after_seconds,
+            'slow_motion': plan.slow_motion.model_dump() if plan.slow_motion else None,
+            'transition': plan.transition.model_dump() if plan.transition else None})
         output = Path(state['work_dir']) / f'highlights-{uuid4().hex}.mp4'
         result = renderer(state['video_path'], events, plan, output)
         selected = [e for e in events if e.id in result.event_ids]
@@ -94,12 +110,23 @@ def create_graph(*, interpreter=None, analyzer=None, renderer=None):
         probable = sum(e.label == 'probable' for e in selected)
         uncertain = sum(e.label == 'uncertain' for e in selected)
         message = f'集锦已生成：共 {len(selected)} 个片段（{confirmed} 个确认进球、{probable} 个疑似进球、{uncertain} 个用户选择的不确定事件），每球前 {plan.before_seconds:g} 秒、后 {plan.after_seconds:g} 秒。'
+        if plan.slow_motion:
+            message += '进球前 1 秒为 0.5 倍慢动作。'
+        if plan.transition and len(selected) > 1:
+            message += f'片段之间 {plan.transition.duration_seconds:g} 秒{TRANSITION_LABELS[plan.transition.kind]}转场。'
         if probable:
             message += '疑似事件已在列表标明，可说“去掉第几球”排除。'
         if state.get('interpretation'):
-            removed = sum(op.op == 'exclude' for op in state['interpretation'].operations)
+            operations = state['interpretation'].operations
+            removed = sum(op.op == 'exclude' for op in operations)
+            prefix = ''
+            if any(op.op == 'remove_slow_motion' for op in operations):
+                prefix += '已移除慢动作。'
+            if any(op.op == 'remove_transition' for op in operations):
+                prefix += '已移除转场。'
             if removed:
-                message = '已按当前展示编号排除指定进球。' + message
+                prefix = '已按当前展示编号排除指定进球。' + prefix
+            message = prefix + message
         return {'result_path': result.path, 'displayed_event_ids': result.event_ids, 'message': message}
 
     graph = StateGraph(AgentState)
@@ -108,7 +135,7 @@ def create_graph(*, interpreter=None, analyzer=None, renderer=None):
     graph.add_edge(START, 'interpret')
     graph.add_conditional_edges('interpret', route_interpret, {'clarify': 'clarify', 'analyze': 'analyze', 'plan': 'plan'})
     graph.add_edge('clarify', END)
-    graph.add_edge('analyze', 'plan')
+    graph.add_edge('analyze', END)
     graph.add_conditional_edges('plan', lambda s: 'end' if s.get('blocked') else 'render', {'end': END, 'render': 'render'})
     graph.add_edge('render', END)
     return graph.compile()

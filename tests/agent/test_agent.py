@@ -5,7 +5,7 @@ import pytest
 from agent.graph import create_graph
 from agent.interpret import Interpretation, OpenAIInterpreter
 from agent.tools import apply_operations
-from contracts.models import Analysis, EditPlan, Event, Operation, RenderResult
+from contracts.models import Analysis, EditPlan, Event, Operation, RenderResult, SlowMotion, Transition
 
 EVENTS = [Event(id=f'e{i}', time=i * 10, label='made') for i in range(1, 4)]
 
@@ -34,9 +34,11 @@ def test_initial_and_composite_modification_reuse_analysis(tmp_path):
     first = graph.invoke(state(tmp_path))
     next_state = state(tmp_path)
     next_state.update({k:first[k] for k in ('events','plan','displayed_event_ids')})
+    assert first['result_path'] is None and calls['render'] == 0
+    next_state['displayed_event_ids'] = ['e1','e2','e3']
     next_state['text'] = '去掉第二球，每球前面多留三秒'
     result = graph.invoke(next_state)
-    assert calls['analysis'] == 1 and calls['render'] == 2
+    assert calls['analysis'] == 1 and calls['render'] == 1
     assert result['plan']['before_seconds'] == 8
     assert result['plan']['excluded_event_ids'] == ['e2']
     assert result['displayed_event_ids'] == ['e1','e3']
@@ -116,6 +118,8 @@ def test_openai_compatible_structured_parser():
 @pytest.mark.parametrize('payload,status', [({'error':'secret'},401),
     ({'choices':[{'message':{'content':'not JSON'}}]},200),
     ({'choices':[{'message':{'content':'{"status":"apply","operations":[{"op":"shell","value":3}]}'}}]},200),
+    ({'choices':[{'message':{'content':'{"status":"apply","operations":[{"op":"set_speed","value":2}]}'}}]},200),
+    ({'choices':[{'message':{'content':'{"status":"apply","operations":[{"op":"add_slow_motion","factor":0.25}]}'}}]},200),
     ({'choices':[{'message':{'content':'{"status":"clarify","operations":[{"op":"set_before","value":3}],"message":"?"}'}}]},200)])
 def test_model_failures_sanitized(payload,status):
     interpreter=OpenAIInterpreter(base_url='https://example.test/v1',api_key='secret',model='model',client=model_client(payload,status))
@@ -190,7 +194,9 @@ def test_initial_upload_calls_no_model_and_uses_real_stages(tmp_path):
     initial['on_stage']=stages.append
     result=graph.invoke(initial)
     assert stages[0] == 'analyzing'
-    assert stages[1]['status'] == 'rendering'
+    assert stages == ['analyzing']
+    assert result['result_path'] is None
+    assert '确认保留' in result['message']
     assert result['plan']==EditPlan().model_dump()
 
 
@@ -215,3 +221,119 @@ def test_summary_arrives_before_renderer(tmp_path):
     initial = state(tmp_path)
     initial.update(events=[e.model_dump() for e in EVENTS], displayed_event_ids=['e1','e2','e3'], text='修改', on_stage=stages.append)
     graph.invoke(initial)
+
+
+def test_effect_operations_update_plan_atomically_and_idempotently():
+    plan = EditPlan()
+    first = apply_operations(EVENTS, plan, ['e1','e2','e3'],
+        [Operation(op='add_slow_motion'), Operation(op='add_transition')])
+    assert first.slow_motion == SlowMotion(event_ids=None)
+    assert first.transition == Transition()
+    # Adding the same effect again, even twice in one request, never stacks it.
+    second = apply_operations(EVENTS, plan, ['e1','e2','e3'],
+        [Operation(op='add_slow_motion'), Operation(op='add_slow_motion'), Operation(op='add_transition')])
+    assert second == first
+    # Removal is deterministic, whether or not the effect exists.
+    third = apply_operations(EVENTS, first, ['e1','e2','e3'],
+        [Operation(op='remove_slow_motion'), Operation(op='remove_transition')])
+    assert third.slow_motion is None and third.transition is None
+    assert apply_operations(EVENTS, third, ['e1','e2','e3'], [Operation(op='remove_slow_motion')]) == third
+
+
+def test_slow_motion_ordinals_resolve_one_snapshot():
+    result = apply_operations(EVENTS, EditPlan(), ['e1','e2','e3'],
+        [Operation(op='add_slow_motion', ordinals=[3, 1, 3])])
+    assert result.slow_motion.event_ids == ['e3', 'e1']
+
+
+@pytest.mark.parametrize('ordinals', [[4], [1, 4]])
+def test_invalid_slow_motion_ordinals_are_atomic(ordinals):
+    plan = EditPlan()
+    with pytest.raises(ValueError, match='编号'):
+        apply_operations(EVENTS, plan, ['e1','e2','e3'],
+            [Operation(op='add_slow_motion', ordinals=ordinals)])
+    assert plan == EditPlan()
+
+
+def test_slow_motion_targets_removed_by_exclusion_are_rejected():
+    plan = apply_operations(EVENTS, EditPlan(), ['e1','e2','e3'],
+        [Operation(op='add_slow_motion', ordinals=[2])])
+    assert plan.slow_motion.event_ids == ['e2']
+    with pytest.raises(ValueError, match='慢动作'):
+        apply_operations(EVENTS, plan, ['e1','e2','e3'], [Operation(op='exclude', ordinal=2)])
+
+
+def test_effect_operations_render_with_explanation_before_renderer(tmp_path):
+    stages = []
+    def render(video, events, plan, output):
+        summary = stages[-1]
+        assert summary['slow_motion'] == plan.slow_motion.model_dump()
+        assert summary['transition'] == plan.transition.model_dump()
+        assert '慢动作' in summary['message'] and '淡入淡出' in summary['message']
+        assert '第 2 球' in summary['message']
+        return RenderResult(path=str(output), duration_seconds=9.7, event_ids=['e1','e2','e3'])
+    graph = create_graph(
+        interpreter=lambda *a, **k: Interpretation(status='apply', operations=[
+            Operation(op='add_slow_motion', ordinals=[2]), Operation(op='add_transition')]),
+        analyzer=lambda *a, **k: pytest.fail('effects re-ran recognition'),
+        renderer=render)
+    initial = state(tmp_path)
+    initial.update(events=[e.model_dump() for e in EVENTS], displayed_event_ids=['e1','e2','e3'],
+                   text='第2球进球前1秒慢放，添加淡入淡出', on_stage=stages.append)
+    result = graph.invoke(initial)
+    assert result['plan']['slow_motion'] == {'event_ids': ['e2'], 'factor': 0.5}
+    assert result['plan']['transition'] == {'duration_seconds': 0.3, 'kind': 'fade'}
+    assert '慢动作' in result['message'] and '淡入淡出' in result['message']
+
+
+def test_effect_removal_is_explained_and_renders_without_effects(tmp_path):
+    plans = []
+    def render(video, events, plan, output):
+        plans.append(plan)
+        return RenderResult(path=str(output), duration_seconds=8, event_ids=['e1','e2','e3'])
+    graph = create_graph(interpreter=lambda *a, **k: Interpretation(status='apply', operations=[
+        Operation(op='remove_slow_motion'), Operation(op='remove_transition')]), renderer=render)
+    initial = state(tmp_path)
+    initial['plan'] = EditPlan(slow_motion=SlowMotion(event_ids=['e2']), transition=Transition()).model_dump()
+    initial.update(events=[e.model_dump() for e in EVENTS], displayed_event_ids=['e1','e2','e3'],
+                   text='去掉慢动作和转场')
+    result = graph.invoke(initial)
+    assert result['plan']['slow_motion'] is None and result['plan']['transition'] is None
+    assert plans[0].slow_motion is None and plans[0].transition is None
+    assert result['message'].startswith('已移除慢动作。已移除转场。')
+
+
+def test_openai_structured_parser_accepts_effect_operations():
+    answer = {'status': 'apply', 'operations': [
+        {'op': 'add_slow_motion', 'ordinals': [2]}, {'op': 'add_transition'},
+        {'op': 'remove_slow_motion'}, {'op': 'remove_transition'}]}
+    interpreter = OpenAIInterpreter(base_url='https://example.test/v1', api_key='secret', model='model',
+        client=model_client({'choices': [{'message': {'content': json.dumps(answer)}}]}))
+    result = interpreter('第2球慢放并添加转场', events=EVENTS, plan=EditPlan(), displayed_event_ids=['e1','e2','e3'])
+    assert [op.op for op in result.operations] == ['add_slow_motion', 'add_transition',
+                                                   'remove_slow_motion', 'remove_transition']
+    assert result.operations[0].ordinals == [2]
+
+
+def test_custom_uniform_transition_is_applied_and_reported(tmp_path):
+    operation=Operation(op='add_transition',kind='slideleft',duration_seconds=.5)
+    updated=apply_operations(EVENTS,EditPlan(),['e1','e2','e3'],[operation])
+    assert updated.transition == Transition(kind='slideleft',duration_seconds=.5)
+    graph,calls=harness(Interpretation(status='apply',operations=[operation]))
+    initial=state(tmp_path)
+    initial.update(events=[e.model_dump() for e in EVENTS],displayed_event_ids=['e1','e2','e3'],text='用半秒向左滑动转场')
+    result=graph.invoke(initial)
+    assert result['plan']['transition']=={'kind':'slideleft','duration_seconds':.5}
+    assert '向左滑动' in result['message'] and '0.5' in result['message']
+
+
+@pytest.mark.parametrize('fields',[
+    {'op':'add_transition','kind':'arbitrary_command'},
+    {'op':'add_transition','duration_seconds':0},
+    {'op':'add_transition','duration_seconds':6},
+    {'op':'remove_transition','kind':'fade'},
+    {'op':'set_before','value':5,'duration_seconds':.5},
+])
+def test_invalid_transition_parameters_are_rejected(fields):
+    with pytest.raises(ValueError):
+        Operation.model_validate(fields)

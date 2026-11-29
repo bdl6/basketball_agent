@@ -10,6 +10,7 @@ export interface Config {
   retention_hours: number;
 }
 export interface Message {
+  kind?: "candidates" | "editing" | "highlight" | null;
   id: string;
   role: "user" | "assistant" | "status";
   text: string;
@@ -17,6 +18,7 @@ export interface Message {
   request_id?: string | null;
 }
 export interface Job {
+  selection_confirmed?: boolean;
   id: string;
   status:
     | "queued"
@@ -29,7 +31,13 @@ export interface Job {
     | "interrupted";
   events: { id: string; time: number; label: string }[];
   displayed_event_ids: string[];
-  plan: { before_seconds: number; after_seconds: number };
+  plan: {
+    before_seconds: number;
+    after_seconds: number;
+    excluded_event_ids?: string[];
+    slow_motion?: { event_ids: string[] | null; factor: number } | null;
+    transition?: { duration_seconds: number; kind: string } | null;
+  };
   result: { url: string; download_url: string; revision: string } | null;
   error: string | null;
   candidate_clips?: Record<string,{status:"ready"|"failed";url?:string;error?:string}>;

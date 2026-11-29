@@ -47,13 +47,14 @@ class Store:
         finally:
             db.close()
 
-    def message(self, db, jid, role, text, request_id=None):
+    def message(self, db, jid, role, text, request_id=None, kind=None):
         payload = dict(
             id=secrets.token_hex(12),
             role=role,
             text=text,
             created_at=now(),
             request_id=request_id,
+            kind=kind,
         )
         db.execute(
             "INSERT INTO messages(job_id,payload) VALUES (?,?)",
@@ -64,7 +65,7 @@ class Store:
         state = dict(
             events=None,
             displayed_event_ids=[],
-            plan=dict(before_seconds=5, after_seconds=2, excluded_event_ids=[]),
+            plan=dict(before_seconds=5, after_seconds=2, excluded_event_ids=[], slow_motion=None, transition=None),
             result=None,
             error=None,
             pending_context=None,
@@ -105,7 +106,7 @@ class Store:
                 return 422, {'detail':'篮网区域必须位于投篮分析区内'}
             state.update(roi={**current,'roi':roi,'net_roi':net_roi,'confirmed':True},events=None,
                          displayed_event_ids=[],result=None,result_path=None,candidate_clips={},error=None,
-                         pending_context=None,plan=dict(before_seconds=5,after_seconds=2,excluded_event_ids=[]))
+                         pending_context=None,plan=dict(before_seconds=5,after_seconds=2,excluded_event_ids=[],slow_motion=None,transition=None))
             body = {'request_id':request_id,'status':'queued'}
             db.execute('UPDATE jobs SET status=?,state=? WHERE id=?', ('queued',json.dumps(state),jid))
             db.execute('INSERT INTO queue(job_id,request_id) VALUES (?,?)', (jid,request_id))
@@ -141,9 +142,27 @@ class Store:
             job = db.execute("SELECT status,state FROM jobs WHERE id=?", (jid,)).fetchone()
             if not progress and job["status"] in ACTIVE:
                 return 409, {"detail": "任务正在处理中，请稍后再修改"}
+            current = json.loads(job['state'])
+            if not progress and selection is None and not prepare_only and current.get('events') is not None and not current.get('result') and not current.get('selection_confirmed'):
+                return 409, {'detail': '请先确认保留的候选进球，再提出剪辑要求'}
             roi = json.loads(job['state']).get('roi')
             if not progress and roi is not None and not roi.get('confirmed'):
                 return 409, {'detail':'请先在视频中确认投篮分析区和篮网区域'}
+            if selection is not None:
+                allowed = {e['id'] for e in current.get('events') or [] if e['label'] != 'missed'}
+                if not selection or not set(selection) <= allowed:
+                    return 422, {'detail': '请至少选择一个有效候选进球'}
+                for event in current['events']:
+                    event.setdefault('evidence', {})['user_selected'] = event['id'] in selection
+                current['plan']['excluded_event_ids'] = [e['id'] for e in current['events'] if e['id'] not in selection]
+                current['displayed_event_ids'] = [e['id'] for e in sorted(current['events'], key=lambda e:e['time']) if e['id'] in selection]
+                current.update(selection_confirmed=True, result=None, result_path=None, pending_context=None, error=None)
+                response = dict(request_id=request_id, status='completed')
+                db.execute("INSERT INTO requests VALUES (?,?,?,?)", (jid, request_id, 200, json.dumps(response)))
+                self.message(db, jid, 'user', text, request_id)
+                self.message(db, jid, 'assistant', '已确认保留的进球。你希望怎样剪辑？告诉我前后时长、慢动作或转场要求，收到要求后才会生成集锦。', request_id, kind='editing')
+                db.execute("UPDATE jobs SET status='completed',state=? WHERE id=?", (json.dumps(current, ensure_ascii=False),jid))
+                return 200, response
             response = dict(
                 request_id=request_id, status="completed" if progress else "queued"
             )

@@ -85,7 +85,7 @@ def success(**kw):
     target.write_bytes(b"0123456789")
     return {
         "events": [{"id": "e1", "time": 4, "label": "made", "evidence": {}}],
-        "plan": {"before_seconds": 5, "after_seconds": 2, "excluded_event_ids": []},
+        "plan": {"before_seconds": 5, "after_seconds": 2, "excluded_event_ids": [], "slow_motion": None, "transition": None},
         "displayed_event_ids": ["e1"],
         "result_path": str(target),
         "message": "done",

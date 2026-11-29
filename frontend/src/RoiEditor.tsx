@@ -27,7 +27,7 @@ export function RoiEditor({src,value,disabled,onConfirm}:{src:string;value:RoiSt
     {value.warning && <p>{value.warning}</p>}
     <div className='roi-preview' style={{aspectRatio:`${value.width}/${value.height}`}}>
       <video ref={video} src={src} preload='metadata' playsInline aria-label='区域设置视频'
-        onLoadedMetadata={()=>{setReady(true);if(video.current) video.current.currentTime=value.preview_time_seconds || 0;}} />
+        onLoadedMetadata={()=>{setReady(true);if(video.current) video.current.currentTime=0;}} />
       <svg viewBox={`0 0 ${value.width} ${value.height}`} aria-label='区域框选画布' role='img'
         style={{pointerEvents:enabled&&ready?'auto':'none'}}
         onPointerDown={e=>{
@@ -49,20 +49,13 @@ export function RoiEditor({src,value,disabled,onConfirm}:{src:string;value:RoiSt
     </div>
     <div className='roi-controls'>
       <button type='button' disabled={!ready || disabled} onClick={()=>{const v=video.current;if(v){if(v.paused) void v.play().catch(()=>{});else v.pause();}}}>播放 / 暂停</button>
-      <label>预览时间<input aria-label='预览时间' type='range' min='0' max={Math.max(0,value.duration_seconds-.1)} step='.1' defaultValue={value.preview_time_seconds||0} disabled={!ready || disabled}
+      <label>预览时间<input aria-label='预览时间' type='range' min='0' max={Math.max(0,value.duration_seconds-.1)} step='.1' defaultValue={0} disabled={!ready || disabled}
         onChange={e=>{if(video.current){video.current.pause();video.current.currentTime=Number(e.target.value);}}}/></label>
     </div>
     {!editing?<button type='button' disabled={disabled} onClick={()=>setEditing(true)}>修改区域并重新识别</button>:<>
       <div className='roi-controls' role='group' aria-label='选择框选区域'>
         <button type='button' disabled={disabled} aria-pressed={mode==='roi'} onClick={()=>setMode('roi')}>框选投篮分析区</button>
         <button type='button' disabled={disabled} aria-pressed={mode==='net'} onClick={()=>setMode('net')}>框选篮网区域</button>
-      </div>
-      <div className='roi-coordinates'>
-        {([{name:'投篮分析区',box:roi,set:setRoi},{name:'篮网区域',box:net,set:setNet}]).map(({name,box,set})=><fieldset key={name} disabled={disabled}>
-          <legend>{name} · 原视频像素</legend>
-          {(['x1','y1','x2','y2'] as const).map(key=><label key={key}>{key}<input type='number' aria-label={`${name} ${key}`} min='0' max={key.startsWith('x')?value.width:value.height}
-            value={box?.[key]??''} onChange={e=>set({...box||{x1:0,y1:0,x2:0,y2:0},[key]:Number(e.target.value)})}/></label>)}
-        </fieldset>)}
       </div>
       {(!valid(roi)||!valid(net)||!inside||!enough)&&<p>请设置足够大的投篮分析区，并在其中框选篮网区域。</p>}
       <button type='button' className='send' disabled={disabled||!valid(roi)||!valid(net)||!inside||!enough} onClick={()=>onConfirm(roi!,net!)}>确认区域并开始识别</button>

@@ -12,6 +12,9 @@ from pathlib import Path
 from contracts.models import EditPlan, Event, highlight_eligible
 from .store import Store
 from .errors import public_error
+from .env import load_env
+
+load_env()
 
 
 PROCESS_PLATFORM = os.name
@@ -155,7 +158,13 @@ class Worker:
                     event.setdefault('evidence', {})['user_selected'] = event['id'] in selection
                 execution_state['plan']['excluded_event_ids'] = [
                     e['id'] for e in execution_state['events'] or [] if e['id'] not in selection]
-            if claimed.get('prepare_only'):
+            if selection is not None:
+                state['events'] = execution_state['events']
+                state['plan'] = execution_state['plan']
+                state['selection_confirmed'] = True
+                state['displayed_event_ids'] = [e['id'] for e in sorted(execution_state['events'], key=lambda e:e['time']) if e['id'] in selection]
+                output = dict(events=state['events'], plan=state['plan'], result_path=None, pending_context=None, message='已确认保留的进球。你希望怎样剪辑？可以告诉我前后保留时长、慢动作和转场要求，也可以说“按默认设置生成”。')
+            elif claimed.get('prepare_only'):
                 output = dict(events=state['events'],plan=state['plan'],result_path=None,
                     pending_context=state.get('pending_context'),message='候选短视频已准备完成，请逐条预览并选择。')
             else:
@@ -227,7 +236,8 @@ class Worker:
             db.execute(
                 "UPDATE queue SET status=? WHERE seq=?", (status, claimed["seq"])
             )
-            self.store.message(db, jid, "assistant", message, claimed["request_id"])
+            self.store.message(db, jid, "assistant", message, claimed["request_id"],
+                kind="highlight" if status == "completed" and output.get("result_path") else "candidates" if status == "completed" and not state.get("selection_confirmed") and state.get("events") else None)
         return True
 
 

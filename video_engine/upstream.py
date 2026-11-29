@@ -120,7 +120,6 @@ def prepare_roi(video_path, work_dir, *, model_path, engine_root=None, on_progre
         hoop = suggested.get('calibration', {}).get('hoop_bbox')
         if isinstance(hoop,(list,tuple)) and len(hoop)==4:
             result['net_roi'] = recommended_net_roi(result['roi'],hoop)
-        result['preview_time_seconds'] = suggested.get('preview_time_ms', 0)/1000
         return {'roi':result}
 
 
