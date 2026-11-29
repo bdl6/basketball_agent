@@ -233,14 +233,15 @@ def test_manually_selected_uncertain_event_renders_without_model(tmp_path, sourc
         assert duration(output)==pytest.approx(7,abs=.2)
 
 
-def test_candidates_are_independent_private_clips(tmp_path, source):
+@pytest.mark.parametrize('event_time,expected_duration,expected_start', [(1,3,0),(10,4,8),(29,3,27)])
+def test_candidates_are_independent_private_clips(tmp_path, source, event_time, expected_duration, expected_start):
     from backend.candidates import prepare_candidates
     app=create_app(Settings(data_dir=tmp_path/'candidate-store'))
     store=app.state.store;store.create('one','token')
     directory=store.tasks/'one';directory.mkdir()
     import shutil
     shutil.copy(source,directory/'source.mp4')
-    state={'events':[{'id':'maybe','time':1,'label':'uncertain','evidence':{}}]}
+    state={'events':[{'id':'maybe','time':event_time,'label':'uncertain','evidence':{}}]}
     with store.connect() as db:
         original=json.loads(db.execute("SELECT state FROM jobs WHERE id='one'").fetchone()['state'])
     original.update(state)
@@ -248,7 +249,8 @@ def test_candidates_are_independent_private_clips(tmp_path, source):
     prepare_candidates(store,'one',original,directory/'source.mp4',progress.append)
     clip=original['candidate_clips']['maybe']
     assert clip['url']=='/api/jobs/one/candidates/maybe'
-    assert duration(Path(clip['path']))==pytest.approx(3,abs=.2)
+    assert duration(Path(clip['path']))==pytest.approx(expected_duration,abs=.2)
+    assert clip['start']==expected_start
     assert original['events'][0]['label']=='uncertain'
     with TestClient(app) as client:
         assert client.get(clip['url']).status_code==404

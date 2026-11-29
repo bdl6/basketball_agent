@@ -434,18 +434,24 @@ export default function App() {
 <article className="message assistant welcome-message" aria-label="欢迎介绍">
               <span className="speaker">好球助手</span>
               <div className="welcome-content">
+                <svg className="welcome-court" viewBox="0 0 180 180" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
+                  <path d="M18 12h144v156H18zM66 12v58h48V12M66 70a24 24 0 0 0 48 0M24 12v28a66 66 0 0 0 132 0V12M18 148h144"/>
+                  <circle cx="90" cy="30" r="8"/><path d="M76 20h28"/>
+                </svg>
           <h1>
             留下进球，
             <br />
             把精彩连起来。
           </h1>
           <p className="welcome">
-            你好，我是篮球进球剪辑助手。把球场上的精彩交给我，我们一起剪出你的好球集锦。
+            你好，我是篮球进球剪辑助手。选好进球，告诉我怎么剪，我来把精彩连起来。
           </p>
-          <p>上传视频 → 确认识别区域 → 挑选进球 → 告诉我剪辑要求。适合固定机位、篮筐清晰的篮球视频；每条候选都能单独播放，确认进球和疑似进球由你决定保留。</p>
+          <ol className="welcome-steps" aria-label="剪辑流程">
+            <li><span>1</span>上传视频</li><li><span>2</span>确认区域</li>
+            <li><span>3</span>挑选进球</li><li><span>4</span>告诉我怎么剪</li>
+          </ol>
+          <p className="guide-foot">固定机位、篮筐清晰的视频效果更好。</p>
           <p className="guide-foot">
-            选好进球后，直接说出你的剪辑要求。
-            <br />
             例如：“每球前面留 5 秒，进球前 1 秒慢放”。也可以说“按默认设置生成”。
           </p>
               </div>
@@ -460,7 +466,7 @@ export default function App() {
               htmlFor="video-upload"
             >
               <span className="upload-button-copy"><strong>{session ? "上传新视频" : "上传篮球视频"}</strong><small>选择视频，开始收集你的精彩时刻</small></span>
-              <span aria-hidden="true">＋</span>
+              <svg className="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5"/></svg>
             </label>
             <input
               ref={input}

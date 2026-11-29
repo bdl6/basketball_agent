@@ -17,15 +17,15 @@ def prepare_candidates(store,jid,state,video,on_progress):
     clips=state.setdefault('candidate_clips',{})
     for index,raw in enumerate(candidates,1):
         on_progress({'status':'rendering','message':f'正在生成候选短视频 {index}/{len(candidates)}'})
-        key=hashlib.sha256(f"v1:{raw['id']}:{raw['time']}".encode()).hexdigest()[:20]
+        key=hashlib.sha256(f"v2:before=2:after=2:{raw['id']}:{raw['time']}".encode()).hexdigest()[:20]
         output=store.tasks/jid/'candidates'/f'{key}.mp4'
         try:
             if not output.is_file():
                 event=Event.model_validate(raw)
                 event=event.model_copy(update={'evidence':{**event.evidence,'user_selected':True}})
-                render_highlights(video,[event],EditPlan(),output)
+                render_highlights(video,[event],EditPlan(before_seconds=2,after_seconds=2),output)
             clips[raw['id']]={'status':'ready','url':f'/api/jobs/{jid}/candidates/{quote(raw["id"],safe="")}',
-                'path':str(output.resolve()),'start':max(0,raw['time']-5),'anchor':raw['time']}
+                'path':str(output.resolve()),'start':max(0,raw['time']-2),'anchor':raw['time']}
             text=f'候选 {index} 的独立短视频已生成，可以播放并选择是否保留。'
         except (ValueError,RuntimeError,OSError):
             clips[raw['id']]={'status':'failed','error':'候选短视频生成失败，请重试'}
